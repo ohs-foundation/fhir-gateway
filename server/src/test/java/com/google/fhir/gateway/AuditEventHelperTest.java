@@ -754,6 +754,41 @@ public class AuditEventHelperTest {
         equalTo("GET " + fullRequestUrl));
   }
 
+  @Test
+  public void testProcessAuditEventFailedSearchNoContentLocation() throws IOException {
+    String fullRequestUrl =
+        String.format("%s/Observation?bad-param=1", FHIR_INFO_GATEWAY_SERVER_BASE_URL);
+    when(requestDetailsReader.getCompleteUrl()).thenReturn(fullRequestUrl);
+    when(requestDetailsReader.getRequestType()).thenReturn(RequestTypeEnum.GET);
+    when(requestDetailsReader.getRequestPath()).thenReturn(ResourceType.Observation.name());
+    when(requestDetailsReader.getParameters()).thenReturn(Map.of("bad-param", new String[] {"1"}));
+
+    OperationOutcome outcome = new OperationOutcome();
+    outcome
+        .addIssue()
+        .setSeverity(OperationOutcome.IssueSeverity.ERROR)
+        .setCode(OperationOutcome.IssueType.PROCESSING)
+        .setDiagnostics("Unknown search parameter");
+
+    AuditEventHelper auditEventHelper =
+        createTestInstance(null, outcome, null, RestOperationTypeEnum.SEARCH_TYPE);
+    auditEventHelper.processAuditEvents();
+
+    ArgumentCaptor<IBaseResource> payloadResourceCaptor =
+        ArgumentCaptor.forClass(IBaseResource.class);
+    verify(fhirClientMock).postResource(payloadResourceCaptor.capture());
+
+    AuditEvent auditEvent = (AuditEvent) payloadResourceCaptor.getValue();
+    assertThat(auditEvent.getOutcome().toCode(), equalTo("8"));
+    assertThat(auditEvent.getOutcomeDesc(), equalTo("Unknown search parameter"));
+    assertThat(
+        getEntityQueryDescriptionBySystemCode(
+            auditEvent.getEntity(),
+            "http://terminology.hl7.org/CodeSystem/object-role",
+            ObjectRole._24.toCode()),
+        equalTo("GET " + fullRequestUrl));
+  }
+
   private void assertCommonAuditEventFields(AuditEvent auditEvent, boolean inPatientCompartment) {
     assertThat(
         auditEvent.getType().getSystem(),
