@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2025 Google LLC
+ * Copyright 2021-2026 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -527,6 +527,98 @@ public class AuditEventHelperTest {
         equalTo("Medication/test-medication-id-1/_history/hid-1"));
     assertThat(auditEvent.getOutcome().toCode(), equalTo("0"));
     assertThat(auditEvent.getOutcomeDesc(), equalTo("Success"));
+  }
+
+  @Test
+  public void testTransactionResolvesForwardPatientReference() throws IOException {
+    when(requestDetailsReader.getRequestType()).thenReturn(RequestTypeEnum.POST);
+    String patientUrn = "urn:uuid:550e8400-e29b-41d4-a716-446655440000";
+    Bundle request = new Bundle().setType(Bundle.BundleType.TRANSACTION);
+    request
+        .addEntry()
+        .setFullUrl("urn:uuid:550e8400-e29b-41d4-a716-446655440001")
+        .setResource(new Encounter().setSubject(new Reference(patientUrn)))
+        .getRequest()
+        .setMethod(Bundle.HTTPVerb.POST)
+        .setUrl("Encounter");
+    request
+        .addEntry()
+        .setFullUrl(patientUrn)
+        .setResource(new Patient().setActive(true))
+        .getRequest()
+        .setMethod(Bundle.HTTPVerb.POST)
+        .setUrl("Patient");
+
+    Bundle response = new Bundle().setType(Bundle.BundleType.TRANSACTIONRESPONSE);
+    response
+        .addEntry()
+        .getResponse()
+        .setStatus("201 Created")
+        .setLocation("Encounter/456/_history/1");
+    response
+        .addEntry()
+        .getResponse()
+        .setStatus("201 Created")
+        .setLocation("Patient/123/_history/1");
+
+    createTestInstance(request, response, null, null).processAuditEvents();
+
+    ArgumentCaptor<IBaseResource> captor = ArgumentCaptor.forClass(IBaseResource.class);
+    verify(fhirClientMock, times(2)).postResource(captor.capture());
+    AuditEvent encounterAudit = (AuditEvent) captor.getAllValues().get(0);
+    assertThat(
+        getAuditEventPatientResourceReference(encounterAudit.getEntity()), equalTo("Patient/123"));
+    assertThat(
+        getAuditEventDomainResourceReference(encounterAudit.getEntity()),
+        equalTo("Encounter/456/_history/1"));
+  }
+
+  @Test
+  public void testTransactionUsesMatchingPatientAndPreservesExistingReferences()
+      throws IOException {
+    when(requestDetailsReader.getRequestType()).thenReturn(RequestTypeEnum.POST);
+    Bundle request = new Bundle().setType(Bundle.BundleType.TRANSACTION);
+    Bundle response = new Bundle().setType(Bundle.BundleType.TRANSACTIONRESPONSE);
+    String first = "urn:uuid:550e8400-e29b-41d4-a716-446655440000";
+    String second = "urn:uuid:550e8400-e29b-41d4-a716-446655440001";
+    for (String urn : List.of(first, second)) {
+      request
+          .addEntry()
+          .setFullUrl(urn)
+          .setResource(new Patient().setActive(true))
+          .getRequest()
+          .setMethod(Bundle.HTTPVerb.POST)
+          .setUrl("Patient");
+    }
+    response.addEntry().getResponse().setLocation(FHIR_SERVER_BASE_URL + "/Patient/1/_history/2");
+    response.addEntry().getResponse().setLocation("Patient/2");
+
+    for (String subject : List.of(second, first, "Patient/3", first)) {
+      request
+          .addEntry()
+          .setResource(new Encounter().setSubject(new Reference(subject)))
+          .getRequest()
+          .setMethod(Bundle.HTTPVerb.POST)
+          .setUrl("Encounter");
+    }
+    response.addEntry().getResponse().setLocation("Encounter/11");
+    response.addEntry().getResponse().setLocation("Encounter/12");
+    response.addEntry().getResponse().setLocation("Encounter/13");
+    // A returned resource takes precedence over the original request.
+    Encounter saved = new Encounter().setSubject(new Reference("Patient/4"));
+    saved.setId("Encounter/14");
+    response.addEntry().setResource(saved).getResponse().setLocation("Encounter/14");
+
+    createTestInstance(request, response, null, null).processAuditEvents();
+
+    ArgumentCaptor<IBaseResource> captor = ArgumentCaptor.forClass(IBaseResource.class);
+    verify(fhirClientMock, times(6)).postResource(captor.capture());
+    List<String> expected = List.of("Patient/2", "Patient/1", "Patient/3", "Patient/4");
+    for (int i = 0; i < expected.size(); i++) {
+      AuditEvent audit = (AuditEvent) captor.getAllValues().get(i + 2);
+      assertThat(
+          getAuditEventPatientResourceReference(audit.getEntity()), equalTo(expected.get(i)));
+    }
   }
 
   @Test
