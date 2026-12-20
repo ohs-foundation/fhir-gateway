@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2025 Google LLC
+ * Copyright 2021-2026 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -30,7 +30,9 @@ import java.io.Reader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.apache.http.HttpResponse;
 import org.hl7.fhir.instance.model.api.IBaseResource;
@@ -263,18 +265,45 @@ public class AuditEventHelper {
     return auditEventList;
   }
 
+  private Map<String, String> transactionReferences(Bundle request, Bundle response) {
+    Map<String, String> references = new HashMap<>();
+    if (request.getType() != Bundle.BundleType.TRANSACTION
+        || response.getType() != Bundle.BundleType.TRANSACTIONRESPONSE
+        || request.getEntry().size() != response.getEntry().size()) {
+      return references;
+    }
+
+    // Transaction responses preserve request order. Index all entries before resolving forward
+    // references, including references to patients created later in the bundle.
+    for (int i = 0; i < request.getEntry().size(); i++) {
+      String fullUrl = request.getEntry().get(i).getFullUrl();
+      Bundle.BundleEntryComponent result = response.getEntry().get(i);
+      if (fullUrl != null
+          && fullUrl.startsWith("urn:uuid:")
+          && result.hasResponse()
+          && result.getResponse().hasLocation()) {
+        IdType location = new IdType(result.getResponse().getLocation());
+        if (location.hasResourceType() && location.hasIdPart()) {
+          references.put(fullUrl, location.toUnqualifiedVersionless().getValue());
+        }
+      }
+    }
+    return references;
+  }
+
   private List<AuditEvent> processBundleRequest(
       Bundle requestBundle, Bundle auditEventSourceBundle) {
 
     List<AuditEvent> auditEventList = new ArrayList<>();
     List<Bundle.BundleEntryComponent> auditEventSourceEntries = auditEventSourceBundle.getEntry();
     List<Bundle.BundleEntryComponent> requestBundleEntryComponents = requestBundle.getEntry();
+    Map<String, String> references = transactionReferences(requestBundle, auditEventSourceBundle);
 
     for (int i = 0; i < auditEventSourceEntries.size(); i++) {
 
       IBaseResource entryResource =
           extractResourceFromBundleComponent(
-              requestBundleEntryComponents.get(i), auditEventSourceEntries.get(i));
+              requestBundleEntryComponents.get(i), auditEventSourceEntries.get(i), references);
 
       AuditEventBuilder.QueryEntity nestedResourceQueryEntity =
           generateBundleEntryComponentQueryEntity(requestBundle.getEntry().get(i));
@@ -308,7 +337,7 @@ public class AuditEventHelper {
     List<AuditEvent> auditEventList = new ArrayList<>();
     for (Bundle.BundleEntryComponent nestedBundleEntryComponent : responseBundle.getEntry()) {
       IBaseResource nestedBundleEntryComponentResource =
-          extractResourceFromBundleComponent(null, nestedBundleEntryComponent);
+          extractResourceFromBundleComponent(null, nestedBundleEntryComponent, Map.of());
 
       AuditEventBuilder.ResourceContext resourceContext =
           AuditEventBuilder.ResourceContext.builder()
@@ -476,11 +505,13 @@ public class AuditEventHelper {
    *     index position
    * @param responseBundleEntryComponent the bundle entry component from the response at an index
    *     position corresponding to the {@code requestBundleEntryComponent}
+   * @param references transaction fullUrls mapped to server-assigned resource references
    * @return a FHIR Resource to be used as the input source of the AuditEvent generation
    */
   private @Nullable IBaseResource extractResourceFromBundleComponent(
       Bundle.BundleEntryComponent requestBundleEntryComponent,
-      Bundle.BundleEntryComponent responseBundleEntryComponent) {
+      Bundle.BundleEntryComponent responseBundleEntryComponent,
+      Map<String, String> references) {
     IBaseResource resource;
     IBaseResource contentLocationResource = null;
 
@@ -495,6 +526,16 @@ public class AuditEventHelper {
 
     } else if (requestBundleEntryComponent != null && requestBundleEntryComponent.hasResource()) {
       resource = requestBundleEntryComponent.getResource();
+      if (!references.isEmpty()) {
+        resource = requestBundleEntryComponent.getResource().copy();
+        for (Reference ref :
+            fhirContext.newTerser().getAllPopulatedChildElementsOfType(resource, Reference.class)) {
+          String resolved = references.get(ref.getReference());
+          if (resolved != null) {
+            ref.setReference(resolved);
+          }
+        }
+      }
       resource.setId(
           contentLocationResource != null
               ? contentLocationResource.getIdElement()
