@@ -654,7 +654,11 @@ public class AuditEventHelper {
       }
     }
 
-    auditEventBuilder.addEntityWhat(balpProfile, false, FhirUtil.extractLogicalId(resource, true));
+    // A failed request (e.g. rejected search) has no resource to reference.
+    if (resource != null) {
+      auditEventBuilder.addEntityWhat(
+          balpProfile, false, FhirUtil.extractLogicalId(resource, true));
+    }
 
     if (BalpProfileEnum.BASIC_QUERY.equals(balpProfile)
         || BalpProfileEnum.PATIENT_QUERY.equals(balpProfile)) {
