@@ -60,7 +60,7 @@
   </scm>
 
   <properties>
-    <hapifhir_version>8.0.0</hapifhir_version>
+    <hapifhir_version>9.0.0</hapifhir_version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <spotless.version>3.11.0</spotless.version>
     <root.basedir>${project.basedir}</root.basedir>
@@ -99,9 +99,9 @@
 
     <!-- For Dependency Injection annotations -->
     <dependency>
-      <groupId>javax.inject</groupId>
-      <artifactId>javax.inject</artifactId>
-      <version>1</version>
+      <groupId>jakarta.inject</groupId>
+      <artifactId>jakarta.inject-api</artifactId>
+      <version>2.0.1</version>
     </dependency>
 
     <!-- Test deps -->

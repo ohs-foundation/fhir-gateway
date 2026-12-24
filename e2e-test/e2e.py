@@ -1,5 +1,5 @@
 #
-# Copyright 2021-2025 Google LLC
+# Copyright 2021-2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -22,8 +22,8 @@ from typing import List, Tuple, Dict, Any
 
 import clients
 
-from clients import read_file, extract_date_only
-from datetime import date
+from clients import read_file, parse_fhir_timestamp
+from datetime import datetime, timedelta, timezone
 
 def test_proxy_and_server_equal_count(
     patient_list: List[str],
@@ -147,6 +147,7 @@ def _test_post_and_verify_audit_events(
     logging.info("Initial AuditEvent count before posting %s is %d", 
                                                 file_name, initial_audit_event_count)
 
+    before_post_utc = datetime.now(timezone.utc)
     fhir_proxy.post_resource(resource_type, file_name, token)
     logging.info("Posted %s resource via Proxy.", payload_type)
 
@@ -158,6 +159,7 @@ def _test_post_and_verify_audit_events(
         current_audit_event_count = hapi.get_audit_event_count()
         if (current_audit_event_count == 
                             initial_audit_event_count + expected_audit_event_increase):
+            after_poll_utc = datetime.now(timezone.utc)
             expected_output_filename = ("transaction_bundle_audit_events.json" 
             if resource_type == "" 
             else "{resource_type}_audit_events.json".format(resource_type=resource_type)
@@ -179,7 +181,12 @@ def _test_post_and_verify_audit_events(
                 if not isinstance(audit_event, dict):
                     logging.warning("AuditEvent resource at index {} is not a dict: {}".format(index, audit_event))
                     continue
-                _assert_audit_events(expected_audit_event, audit_event)
+                _assert_audit_events(
+                    expected_audit_event,
+                    audit_event,
+                    before_post_utc,
+                    after_poll_utc,
+                )
                     
             logging.info("AuditEvents created successfully after %s POST.", payload_type)
             return
@@ -196,8 +203,53 @@ def _test_post_and_verify_audit_events(
         )
     )   
 
-def _assert_audit_events(expected_audit_event: Dict[str, Any],
-                        actual_audit_event: Dict[str, Any]) -> None:
+def _assert_timestamp_in_window(
+    field: str,
+    raw_timestamp: Any,
+    start_time_utc: datetime,
+    end_time_utc: datetime,
+    tolerance: timedelta = timedelta(seconds=60),
+) -> None:
+    """Asserts a FHIR timestamp is within [start_time_utc, end_time_utc]."""
+    try:
+        actual_utc = parse_fhir_timestamp(raw_timestamp)
+    except ValueError as err:
+        raise AssertionError(
+            "Field '{}' has invalid timestamp in AuditEvent: {}".format(
+                field, err
+            )
+        ) from err
+
+    min_allowed = start_time_utc - tolerance
+    max_allowed = end_time_utc + tolerance
+    logging.info(
+        "Comparing AuditEvent.%s UTC %s (raw: %s) against window [%s, %s]",
+        field,
+        actual_utc.isoformat(),
+        raw_timestamp,
+        min_allowed.isoformat(),
+        max_allowed.isoformat(),
+    )
+    if not (min_allowed <= actual_utc <= max_allowed):
+        raise AssertionError(
+            "Field '{}' mismatch in AuditEvent:\n"
+            "Expected between: {} and {}\n"
+            "Actual: {} (raw: {})".format(
+                field,
+                min_allowed.isoformat(),
+                max_allowed.isoformat(),
+                actual_utc.isoformat(),
+                raw_timestamp,
+            )
+        )
+
+
+def _assert_audit_events(
+    expected_audit_event: Dict[str, Any],
+    actual_audit_event: Dict[str, Any],
+    start_time_utc: datetime,
+    end_time_utc: datetime,
+) -> None:
     """Assert that actual AuditEvents match the expected structure and content."""
     verification_fields = ["action", "subtype", "outcome", 
                           "agent", "entity", "source", "recorded", "period"]  
@@ -267,18 +319,30 @@ def _assert_audit_events(expected_audit_event: Dict[str, Any],
                     )
                                  
             elif field == "recorded":
-                expected_value = date.today().strftime('%Y-%m-%d')
-
-                logging.info("Raw actual {}".format(actual_value))
-                actual_value = extract_date_only(actual_value)
-
-                logging.info("Comparing expected {} vs actual {}".format(expected_value, actual_value))
+                _assert_timestamp_in_window(
+                    "recorded", actual_value, start_time_utc, end_time_utc
+                )
+                continue
             elif field == "period":
-                #confirm with period.end that object is correct
-                actual_period_end = (actual_value.get("end") 
-                if isinstance(actual_value, dict) else None)
-                expected_value = date.today().strftime('%Y-%m-%d')
-                actual_value = extract_date_only(actual_period_end)
+                if not isinstance(actual_value, dict):
+                    raise AssertionError(
+                        "Field 'period' mismatch in AuditEvent:\n"
+                        "Expected a dict with 'start' and 'end'\n"
+                        "Actual: {!r}".format(actual_value)
+                    )
+                _assert_timestamp_in_window(
+                    "period.start",
+                    actual_value.get("start"),
+                    start_time_utc,
+                    end_time_utc,
+                )
+                _assert_timestamp_in_window(
+                    "period.end",
+                    actual_value.get("end"),
+                    start_time_utc,
+                    end_time_utc,
+                )
+                continue
             
             if actual_value != expected_value:
                 raise AssertionError(

@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2025 Google LLC
+ * Copyright 2021-2026 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -153,7 +153,7 @@ public class FhirProxyServer extends RestfulServer {
     CorsConfiguration config = new CorsConfiguration();
     config.setAllowedHeaders(new ArrayList<>(Constants.CORS_ALLOWED_HEADERS));
     // Note the typo in ALLWED is coming from the HAPI library.
-    config.setAllowedMethods(new ArrayList<>(Constants.CORS_ALLWED_METHODS));
+    config.setAllowedMethods(new ArrayList<>(Constants.CORS_ALLOWED_METHODS));
     config.addAllowedHeader(Constants.HEADER_AUTHORIZATION);
     config.addAllowedOrigin("*");
 
