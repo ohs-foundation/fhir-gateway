@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Copyright 2021-2025 Google LLC
+# Copyright 2021-2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -32,5 +32,6 @@ function setup() {
                  up --force-recreate --remove-orphans -d --quiet-pull --wait
 }
 
+python3 -m unittest discover -s e2e-test -p '*_test.py'
 setup
 python3 e2e-test/e2e.py

@@ -1,5 +1,5 @@
 #
-# Copyright 2021-2025 Google LLC
+# Copyright 2021-2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -17,10 +17,11 @@
 """Clients to make calls to FHIR Proxy, HAPI Server, and AuthZ Server."""
 
 import json
+import re
+from datetime import datetime, timezone
 from typing import Dict, Tuple, List, Any
 
 import requests
-from datetime import datetime
 
 
 def _setup_session(base_url: str) -> requests.Session:
@@ -39,9 +40,33 @@ def read_file(file_name: str) -> Dict[str, Any]:
 
     return data
   
-def extract_date_only(date_str):
-    """"Returns date part only e.g. 2025-07-16"""
-    return date_str[:10]
+def parse_fhir_timestamp(timestamp_str: str) -> datetime:
+    """Parses a FHIR ISO-8601 timestamp into a timezone-aware UTC datetime."""
+    if not isinstance(timestamp_str, str) or not timestamp_str:
+        raise ValueError("Invalid FHIR timestamp: {!r}".format(timestamp_str))
+    normalized = timestamp_str
+    if normalized.endswith("Z") or normalized.endswith("z"):
+        normalized = normalized[:-1] + "+00:00"
+    # Normalize compact offsets (+HHMM / -HHMM) to +HH:MM / -HH:MM.
+    normalized = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", normalized)
+    # Normalize fractional seconds to 6 digits for Python < 3.11 compatibility
+    # (datetime.fromisoformat in Python 3.8-3.10 only accepts 0, 3, or 6).
+    normalized = re.sub(
+        r"(\d{2}:\d{2}:\d{2})\.(\d+)",
+        lambda match: "{}.{}".format(
+            match.group(1), (match.group(2) + "000000")[:6]
+        ),
+        normalized,
+        count=1,
+    )
+    parsed = datetime.fromisoformat(normalized)
+    if parsed.tzinfo is None:
+        raise ValueError(
+            "FHIR timestamp is missing timezone offset: {!r}".format(
+                timestamp_str
+            )
+        )
+    return parsed.astimezone(timezone.utc)
 
 class HapiClient:
     """Client for connecting to a HAPI FHIR server.
