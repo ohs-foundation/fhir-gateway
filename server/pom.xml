@@ -34,7 +34,7 @@
     <root.basedir>${project.parent.basedir}</root.basedir>
     <!-- This is chosen based on the Spring Boot version used in exec module.
       Note this module should have no Spring Boot dependency. -->
-    <spring.version>7.0.10</spring.version>
+    <spring.version>7.1.0</spring.version>
     <!-- We should keep this consistent with Spring's Jakarta dep as well. -->
     <jakarta-servlet.version>6.1.0</jakarta-servlet.version>
     <!-- TODO check version compatibility with HAPI and Spring! -->
@@ -48,12 +48,12 @@
       <artifactId>hapi-fhir-server</artifactId>
       <version>${hapifhir_version}</version>
     </dependency>
-    <!-- This is a dependency of both hapi-fhir-server and java-jwt, so
-      we pin a version that can work with both. -->
+    <!-- hapi-fhir-base 9.0.0 transitively pulls in 3.1.8, which is vulnerable to
+      CVE-2026-150521, so we pin a fixed version. -->
     <dependency>
-      <groupId>com.fasterxml.jackson.core</groupId>
+      <groupId>tools.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
-      <version>2.22.4</version>
+      <version>3.1.9</version>
     </dependency>
 
     <!-- At least one "structures" JAR must also be included -->
